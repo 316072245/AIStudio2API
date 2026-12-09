@@ -16,6 +16,7 @@ import UiSelect, { keepSelected } from './UiSelect.vue'
 import FilterMenu from './FilterMenu.vue'
 import ApiKeyUsage from './usage/ApiKeyUsage.vue'
 import KpiCard from './usage/KpiCard.vue'
+import ModelQuotaStats from './usage/ModelQuotaStats.vue'
 import QuotaOverview from './usage/QuotaOverview.vue'
 import RangePicker from './usage/RangePicker.vue'
 import RankingTable from './usage/RankingTable.vue'
@@ -544,32 +545,39 @@ const statusOptions = computed(() =>
               {{ t('usage.filtersClear') }}
             </button>
           </div>
-          <template v-else>
-            <div
-              class="grid grid-cols-1 gap-3 @min-[37rem]:grid-cols-2 @min-[56rem]:grid-cols-3 @min-[110rem]:grid-cols-6"
-            >
-              <KpiCard
-                v-for="kpi in kpis"
-                :key="kpi.label"
-                :label="kpi.label"
-                :icon="kpi.icon"
-                :value="kpi.value"
-                :raw="kpi.raw"
-                :help="kpi.help"
-                :details="kpi.details"
-                :delta="kpi.delta"
-                :spark="kpi.spark"
-                :color="kpi.color"
-                :tone="kpi.tone"
-              />
-            </div>
-            <UsageCharts
-              :report="report"
-              :stack="state.stack"
-              :dimensions="shownDimensions"
-              @update:stack="state.stack = $event"
+          <div
+            v-else
+            class="grid grid-cols-1 gap-3 @min-[37rem]:grid-cols-2 @min-[56rem]:grid-cols-3 @min-[110rem]:grid-cols-6"
+          >
+            <KpiCard
+              v-for="kpi in kpis"
+              :key="kpi.label"
+              :label="kpi.label"
+              :icon="kpi.icon"
+              :value="kpi.value"
+              :raw="kpi.raw"
+              :help="kpi.help"
+              :details="kpi.details"
+              :delta="kpi.delta"
+              :spark="kpi.spark"
+              :color="kpi.color"
+              :tone="kpi.tone"
             />
-          </template>
+          </div>
+          <ModelQuotaStats
+            :report="report"
+            :accounts="accounts"
+            :quota-day="state.range === 'quotaDay'"
+            @filter="addFilter('model', $event)"
+            @quota-day="applyRange('quotaDay', '', '')"
+          />
+          <UsageCharts
+            v-if="report.totals.requests > 0"
+            :report="report"
+            :stack="state.stack"
+            :dimensions="shownDimensions"
+            @update:stack="state.stack = $event"
+          />
           <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <QuotaOverview
               :class="{ 'xl:col-span-2': !apiKeys || report.totals.requests === 0 }"
