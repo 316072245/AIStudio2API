@@ -274,6 +274,25 @@ const selectedAccountLabel = computed(() => {
   return accountLabelMap.value.get(selectedAccount.value) ?? selectedAccount.value
 })
 
+function filterBtnClass(active: boolean): string {
+  return active ? 'bg-raised text-white' : 'text-gray-400 hover:text-gray-200'
+}
+
+function accountTabClass(active: boolean): string {
+  if (active) {
+    return 'border-blue-500/50 bg-blue-500/15 font-medium text-blue-200'
+  }
+  return 'border-line bg-canvas text-gray-400 hover:bg-raised/60 hover:text-gray-200'
+}
+
+function accountBadgeClass(requests: number): string {
+  return requests > 0 ? 'bg-green-500/15 text-green-300' : 'bg-raised/80 text-gray-500'
+}
+
+function hasAccountBreakdown(item: (typeof items.value)[number]): boolean {
+  return item.available && selectedAccount.value === 'all' && item.accountBreakdown.length > 0
+}
+
 function barColor(pct: number): string {
   if (pct >= 90) return 'bg-red-500'
   if (pct >= 70) return 'bg-yellow-400'
@@ -336,7 +355,7 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
             role="radio"
             :aria-checked="!scaleByPool"
             class="rounded px-2 py-0.5 text-xs transition-colors"
-            :class="!scaleByPool ? 'bg-raised text-white' : 'text-gray-400 hover:text-gray-200'"
+            :class="filterBtnClass(!scaleByPool)"
             @click="scaleByPool = false"
           >
             单号额度
@@ -346,7 +365,7 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
             role="radio"
             :aria-checked="scaleByPool"
             class="rounded px-2 py-0.5 text-xs transition-colors"
-            :class="scaleByPool ? 'bg-raised text-white' : 'text-gray-400 hover:text-gray-200'"
+            :class="filterBtnClass(scaleByPool)"
             @click="scaleByPool = true"
           >
             号池总额 (×{{ usableAccountsCount }})
@@ -363,7 +382,7 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
             role="radio"
             :aria-checked="filterMode === 'all'"
             class="rounded px-2.5 py-0.5 text-xs transition-colors"
-            :class="filterMode === 'all' ? 'bg-raised text-white' : 'text-gray-400 hover:text-gray-200'"
+            :class="filterBtnClass(filterMode === 'all')"
             @click="filterMode = 'all'"
           >
             全部 ({{ items.length }})
@@ -373,7 +392,7 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
             role="radio"
             :aria-checked="filterMode === 'used'"
             class="rounded px-2.5 py-0.5 text-xs transition-colors"
-            :class="filterMode === 'used' ? 'bg-raised text-white' : 'text-gray-400 hover:text-gray-200'"
+            :class="filterBtnClass(filterMode === 'used')"
             @click="filterMode = 'used'"
           >
             仅看已用 ({{ usedCount }})
@@ -394,11 +413,11 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
         role="tab"
         :aria-selected="selectedAccount === 'all'"
         class="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors"
-        :class="selectedAccount === 'all' ? 'border-blue-500/50 bg-blue-500/15 font-medium text-blue-200' : 'border-line bg-canvas text-gray-400 hover:bg-raised/60 hover:text-gray-200'"
+        :class="accountTabClass(selectedAccount === 'all')"
         @click="selectedAccount = 'all'"
       >
         <span>全部账号</span>
-        <span class="rounded bg-raised/80 px-1.5 py-0.2 text-[11px] text-gray-300 tabular-nums">
+        <span class="rounded bg-raised/80 px-1.5 py-0.5 text-[11px] text-gray-300 tabular-nums">
           {{ integer(totalAllRequests) }}次
         </span>
       </button>
@@ -410,7 +429,7 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
         role="tab"
         :aria-selected="selectedAccount === acc.id"
         class="inline-flex max-w-52 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors"
-        :class="selectedAccount === acc.id ? 'border-blue-500/50 bg-blue-500/15 font-medium text-blue-200' : 'border-line bg-canvas text-gray-400 hover:bg-raised/60 hover:text-gray-200'"
+        :class="accountTabClass(selectedAccount === acc.id)"
         @click="selectedAccount = acc.id"
       >
         <span
@@ -419,8 +438,8 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
         ></span>
         <span v-tooltip.overflow="acc.label" class="min-w-0 truncate">{{ acc.label }}</span>
         <span
-          class="shrink-0 rounded px-1.5 py-0.2 text-[11px] tabular-nums"
-          :class="acc.requests > 0 ? 'bg-green-500/15 text-green-300' : 'bg-raised/80 text-gray-500'"
+          class="shrink-0 rounded px-1.5 py-0.5 text-[11px] tabular-nums"
+          :class="accountBadgeClass(acc.requests)"
         >
           {{ integer(acc.requests) }}次
         </span>
@@ -511,10 +530,7 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
 
         <div v-else class="py-3 text-xs text-gray-500">当前账户等级无可用配额</div>
 
-        <div
-          v-if="item.available && selectedAccount === 'all' && item.accountBreakdown.length > 0"
-          class="mt-3 border-t border-line/70 pt-2.5"
-        >
+        <div v-if="hasAccountBreakdown(item)" class="mt-3 border-t border-line/70 pt-2.5">
           <div class="mb-1.5 text-[11px] text-gray-500">分账号使用明细</div>
           <ul class="space-y-1.5">
             <li
@@ -528,8 +544,8 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
                   {{ acc.label }}
                 </span>
                 <span class="shrink-0 text-gray-400">
-                  <span class="font-medium text-gray-200">{{ integer(acc.requests) }}</span> 次 ·
-                  {{ compact(acc.tokens) }}
+                  <strong class="font-medium text-gray-200">{{ integer(acc.requests) }}</strong>
+                  次 · {{ compact(acc.tokens) }}
                 </span>
               </div>
               <div class="mt-1 h-1 w-full overflow-hidden rounded-full bg-raised">
