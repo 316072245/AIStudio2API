@@ -68,8 +68,10 @@ const items = computed(() =>
     const used = usageByModel.value.get(rule.model) ?? { requests: 0, tokens: 0 }
     const maxRequests = rule.maxRequests * multiplier.value
     const maxTokens = rule.maxTokens * multiplier.value
-    const reqPct = rule.available && maxRequests > 0 ? Math.min(100, (used.requests / maxRequests) * 100) : 0
-    const tokPct = rule.available && maxTokens > 0 ? Math.min(100, (used.tokens / maxTokens) * 100) : 0
+    const reqPct =
+      rule.available && maxRequests > 0 ? Math.min(100, (used.requests / maxRequests) * 100) : 0
+    const tokPct =
+      rule.available && maxTokens > 0 ? Math.min(100, (used.tokens / maxTokens) * 100) : 0
     const maxPct = Math.max(reqPct, tokPct)
     return {
       ...rule,
@@ -176,7 +178,9 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
             role="radio"
             :aria-checked="filterMode === 'all'"
             class="rounded px-2.5 py-0.5 text-xs transition-colors"
-            :class="filterMode === 'all' ? 'bg-raised text-white' : 'text-gray-400 hover:text-gray-200'"
+            :class="
+              filterMode === 'all' ? 'bg-raised text-white' : 'text-gray-400 hover:text-gray-200'
+            "
             @click="filterMode = 'all'"
           >
             全部 ({{ items.length }})
@@ -186,7 +190,9 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
             role="radio"
             :aria-checked="filterMode === 'used'"
             class="rounded px-2.5 py-0.5 text-xs transition-colors"
-            :class="filterMode === 'used' ? 'bg-raised text-white' : 'text-gray-400 hover:text-gray-200'"
+            :class="
+              filterMode === 'used' ? 'bg-raised text-white' : 'text-gray-400 hover:text-gray-200'
+            "
             @click="filterMode = 'used'"
           >
             仅看已用 ({{ usedCount }})
@@ -207,11 +213,7 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
         v-for="item in visibleItems"
         :key="item.model"
         class="flex flex-col justify-between rounded-lg border border-line bg-canvas/50 p-3 transition-colors"
-        :class="
-          item.available
-            ? 'cursor-pointer hover:bg-raised/40'
-            : 'opacity-65'
-        "
+        :class="item.available ? 'cursor-pointer hover:bg-raised/40' : 'opacity-65'"
         @click="item.available && emit('filter', item.model)"
       >
         <div class="mb-2.5 flex items-center justify-between gap-2">
@@ -269,9 +271,7 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
           </div>
         </template>
 
-        <div v-else class="py-3 text-xs text-gray-500">
-          当前账户等级无可用配额
-        </div>
+        <div v-else class="py-3 text-xs text-gray-500">当前账户等级无可用配额</div>
       </div>
     </div>
   </section>
