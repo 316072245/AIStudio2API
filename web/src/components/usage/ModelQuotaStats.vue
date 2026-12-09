@@ -83,25 +83,25 @@ async function loadPairs(): Promise<void> {
   }
 }
 
-watch(
-  () => props.report,
-  () => void loadPairs(),
-  { immediate: true },
-)
+watch(() => props.report, () => void loadPairs(), { immediate: true })
 
 watch(
   () => props.accounts,
   (list) => {
-    if (selectedAccount.value !== 'all' && !list.some((acc) => acc.id === selectedAccount.value)) {
+    if (selectedAccount.value === 'all') return
+    if (!list.some((acc) => acc.id === selectedAccount.value)) {
       selectedAccount.value = 'all'
     }
   },
 )
 
-const usableAccountsCount = computed(() => Math.max(1, props.accounts.filter(usableAccount).length))
-const multiplier = computed(() =>
-  selectedAccount.value === 'all' && scaleByPool.value ? usableAccountsCount.value : 1,
-)
+const usableAccountsCount = computed(() => {
+  return Math.max(1, props.accounts.filter(usableAccount).length)
+})
+
+const multiplier = computed(() => {
+  return selectedAccount.value === 'all' && scaleByPool.value ? usableAccountsCount.value : 1
+})
 
 const accountLabelMap = computed(() => {
   const map = new Map<string, string>()
@@ -262,9 +262,10 @@ const items = computed(() =>
   }),
 )
 
-const visibleItems = computed(() =>
-  filterMode.value === 'used' ? items.value.filter((item) => item.usedRequests > 0) : items.value,
-)
+const visibleItems = computed(() => {
+  if (filterMode.value === 'used') return items.value.filter((item) => item.usedRequests > 0)
+  return items.value
+})
 
 const usedCount = computed(() => items.value.filter((item) => item.usedRequests > 0).length)
 
@@ -362,9 +363,7 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
             role="radio"
             :aria-checked="filterMode === 'all'"
             class="rounded px-2.5 py-0.5 text-xs transition-colors"
-            :class="
-              filterMode === 'all' ? 'bg-raised text-white' : 'text-gray-400 hover:text-gray-200'
-            "
+            :class="filterMode === 'all' ? 'bg-raised text-white' : 'text-gray-400 hover:text-gray-200'"
             @click="filterMode = 'all'"
           >
             全部 ({{ items.length }})
@@ -374,9 +373,7 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
             role="radio"
             :aria-checked="filterMode === 'used'"
             class="rounded px-2.5 py-0.5 text-xs transition-colors"
-            :class="
-              filterMode === 'used' ? 'bg-raised text-white' : 'text-gray-400 hover:text-gray-200'
-            "
+            :class="filterMode === 'used' ? 'bg-raised text-white' : 'text-gray-400 hover:text-gray-200'"
             @click="filterMode = 'used'"
           >
             仅看已用 ({{ usedCount }})
@@ -397,11 +394,7 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
         role="tab"
         :aria-selected="selectedAccount === 'all'"
         class="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors"
-        :class="
-          selectedAccount === 'all'
-            ? 'border-blue-500/50 bg-blue-500/15 font-medium text-blue-200'
-            : 'border-line bg-canvas text-gray-400 hover:bg-raised/60 hover:text-gray-200'
-        "
+        :class="selectedAccount === 'all' ? 'border-blue-500/50 bg-blue-500/15 font-medium text-blue-200' : 'border-line bg-canvas text-gray-400 hover:bg-raised/60 hover:text-gray-200'"
         @click="selectedAccount = 'all'"
       >
         <span>全部账号</span>
@@ -417,11 +410,7 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
         role="tab"
         :aria-selected="selectedAccount === acc.id"
         class="inline-flex max-w-52 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors"
-        :class="
-          selectedAccount === acc.id
-            ? 'border-blue-500/50 bg-blue-500/15 font-medium text-blue-200'
-            : 'border-line bg-canvas text-gray-400 hover:bg-raised/60 hover:text-gray-200'
-        "
+        :class="selectedAccount === acc.id ? 'border-blue-500/50 bg-blue-500/15 font-medium text-blue-200' : 'border-line bg-canvas text-gray-400 hover:bg-raised/60 hover:text-gray-200'"
         @click="selectedAccount = acc.id"
       >
         <span
@@ -461,72 +450,66 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
       <div
         v-for="item in visibleItems"
         :key="item.model"
-        class="flex flex-col justify-between rounded-lg border border-line bg-canvas/50 p-3 transition-colors"
+        class="flex flex-col rounded-lg border border-line bg-canvas/50 p-3 transition-colors"
         :class="item.available ? 'cursor-pointer hover:bg-raised/40' : 'opacity-65'"
         @click="item.available && emit('filter', item.model)"
       >
-        <div>
-          <div class="mb-2.5 flex items-center justify-between gap-2">
-            <span
-              v-tooltip.overflow="item.model"
-              class="min-w-0 truncate text-xs font-semibold text-gray-200"
-            >
-              {{ item.model }}
-            </span>
-            <span
-              class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium"
-              :class="statusInfo(item).tone"
-            >
-              {{ statusInfo(item).text }}
-            </span>
-          </div>
+        <div class="mb-2.5 flex items-center justify-between gap-2">
+          <span
+            v-tooltip.overflow="item.model"
+            class="min-w-0 truncate text-xs font-semibold text-gray-200"
+          >
+            {{ item.model }}
+          </span>
+          <span
+            class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium"
+            :class="statusInfo(item).tone"
+          >
+            {{ statusInfo(item).text }}
+          </span>
+        </div>
 
-          <template v-if="item.available">
-            <div class="space-y-2.5">
-              <div>
-                <div class="mb-1 flex items-baseline justify-between gap-2 text-xs tabular-nums">
-                  <span class="text-gray-500">次数</span>
-                  <span>
-                    <span class="font-semibold text-gray-200">{{ integer(item.usedRequests) }}</span>
-                    <span class="text-gray-500"> / {{ integer(item.maxRequests) }} 次</span>
-                    <span class="ml-1 text-[11px] text-gray-500">
-                      ({{ formatPct(item.reqPct) }})
-                    </span>
-                  </span>
-                </div>
-                <div class="h-1.5 w-full overflow-hidden rounded-full bg-raised">
-                  <div
-                    class="h-full rounded-full transition-all duration-300"
-                    :class="barColor(item.reqPct)"
-                    :style="{ width: `${item.reqPct}%` }"
-                  ></div>
-                </div>
+        <template v-if="item.available">
+          <div class="space-y-2.5">
+            <div>
+              <div class="mb-1 flex items-baseline justify-between gap-2 text-xs tabular-nums">
+                <span class="text-gray-500">次数</span>
+                <span>
+                  <span class="font-semibold text-gray-200">{{ integer(item.usedRequests) }}</span>
+                  <span class="text-gray-500"> / {{ integer(item.maxRequests) }} 次</span>
+                  <span class="ml-1 text-[11px] text-gray-500">({{ formatPct(item.reqPct) }})</span>
+                </span>
               </div>
-
-              <div>
-                <div class="mb-1 flex items-baseline justify-between gap-2 text-xs tabular-nums">
-                  <span class="text-gray-500">Token</span>
-                  <span>
-                    <span class="font-semibold text-gray-200">{{ compact(item.usedTokens) }}</span>
-                    <span class="text-gray-500"> / {{ compact(item.maxTokens) }}</span>
-                    <span class="ml-1 text-[11px] text-gray-500">
-                      ({{ formatPct(item.tokPct) }})
-                    </span>
-                  </span>
-                </div>
-                <div class="h-1.5 w-full overflow-hidden rounded-full bg-raised">
-                  <div
-                    class="h-full rounded-full transition-all duration-300"
-                    :class="barColor(item.tokPct)"
-                    :style="{ width: `${item.tokPct}%` }"
-                  ></div>
-                </div>
+              <div class="h-1.5 w-full overflow-hidden rounded-full bg-raised">
+                <div
+                  class="h-full rounded-full transition-all duration-300"
+                  :class="barColor(item.reqPct)"
+                  :style="{ width: `${item.reqPct}%` }"
+                ></div>
               </div>
             </div>
-          </template>
 
-          <div v-else class="py-3 text-xs text-gray-500">当前账户等级无可用配额</div>
-        </div>
+            <div>
+              <div class="mb-1 flex items-baseline justify-between gap-2 text-xs tabular-nums">
+                <span class="text-gray-500">Token</span>
+                <span>
+                  <span class="font-semibold text-gray-200">{{ compact(item.usedTokens) }}</span>
+                  <span class="text-gray-500"> / {{ compact(item.maxTokens) }}</span>
+                  <span class="ml-1 text-[11px] text-gray-500">({{ formatPct(item.tokPct) }})</span>
+                </span>
+              </div>
+              <div class="h-1.5 w-full overflow-hidden rounded-full bg-raised">
+                <div
+                  class="h-full rounded-full transition-all duration-300"
+                  :class="barColor(item.tokPct)"
+                  :style="{ width: `${item.tokPct}%` }"
+                ></div>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <div v-else class="py-3 text-xs text-gray-500">当前账户等级无可用配额</div>
 
         <div
           v-if="item.available && selectedAccount === 'all' && item.accountBreakdown.length > 0"
