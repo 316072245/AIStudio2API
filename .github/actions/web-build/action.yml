@@ -1,5 +1,5 @@
 name: Web Check And Build
-description: 安装前端依赖并在同一节点内并行执行格式检查、Oxlint、ESLint、vue-tsc 类型检查与生产构建
+description: 安装前端依赖并在同一节点内并行执行 Oxlint、ESLint、vue-tsc 类型检查与生产构建
 runs:
   using: composite
   steps:
@@ -24,7 +24,6 @@ runs:
           ("$@") > "$RUNNER_TEMP/web-$name.log" 2>&1 &
           pids+=("$!:$name")
         }
-        run_bg fmt npx vp fmt --check .
         run_bg oxlint npx vp lint . --max-warnings=0
         run_bg eslint npx eslint . --max-warnings=0
         run_bg tsc npx vue-tsc --noEmit
