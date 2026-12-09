@@ -567,6 +567,7 @@ const statusOptions = computed(() =>
           <ModelQuotaStats
             :report="report"
             :accounts="accounts"
+            :base-query="baseQuery"
             :quota-day="state.range === 'quotaDay'"
             @filter="addFilter('model', $event)"
             @quota-day="applyRange('quotaDay', '', '')"
