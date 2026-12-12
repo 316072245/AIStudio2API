@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,12 +28,12 @@ var firefoxVersionPattern = regexp.MustCompile(`\b1[0-9]{2}\.0\b`)
 const camoufoxFirefoxMajor = 159
 
 type savedFingerprint struct {
-	FirefoxVersion int            `json:"firefox_version"`
-	Locale         string         `json:"locale"`
-	Timezone       string         `json:"timezone"`
-	Config         map[string]any `json:"config"`
-	// Rhythm 是账户点击与粘贴的事件节奏
-	Rhythm *rhythm.Rhythm `json:"rhythm,omitempty"`
+	FirefoxVersion int             `json:"firefox_version"`
+	Locale         string          `json:"locale"`
+	Timezone       string          `json:"timezone"`
+	Config         map[string]any  `json:"config"`
+	Rhythm         *rhythm.Rhythm  `json:"rhythm,omitempty"`
+	Profile        *AccountProfile `json:"profile,omitempty"`
 }
 
 // fingerprintMu 串行化账户指纹文件的读写
@@ -60,31 +61,47 @@ func PersistAccountFingerprint(sourceDirectory string, targetDirectory string) e
 	return writeAccountCamoufoxConfig(filepath.Join(targetDirectory, "camoufox-fingerprint.json"), saved)
 }
 
-// buildCamoufoxConfig 生成与实际 Camoufox 版本一致的 Windows Firefox 指纹
 func buildCamoufoxConfig(ffVersion int, locale string, timezone string) (map[string]any, error) {
+	config, _, err := buildCamoufoxConfigAndProfile(ffVersion, locale, timezone)
+	return config, err
+}
+
+// buildCamoufoxConfigAndProfile 按硬件档位联合生成 Windows Firefox 指纹与配套账户持久化行为特征
+func buildCamoufoxConfigAndProfile(ffVersion int, locale string, timezone string) (map[string]any, AccountProfile, error) {
 	locale = normalizeLocale(locale)
 	version := fmt.Sprintf("%d.0", ffVersion)
 	userAgent := fmt.Sprintf("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:%s) Gecko/20100101 Firefox/%s", version, version)
+	hw := sampleWindowsHardware()
 	config := map[string]any{
 		"navigator.userAgent":           userAgent,
 		"navigator.appVersion":          "5.0 (Windows)",
 		"navigator.oscpu":               "Windows NT 10.0; Win64; x64",
 		"navigator.platform":            "Win32",
-		"navigator.hardwareConcurrency": firefoxHardwareConcurrency(),
+		"navigator.hardwareConcurrency": hw.threads,
 		"screen.colorDepth":             24,
 		"screen.pixelDepth":             24,
 		"headers.User-Agent":            userAgent,
 	}
-	applyWindowsDisplay(config)
+	if hw.touchPoints > 0 {
+		config["navigator.maxTouchPoints"] = hw.touchPoints
+	}
+	chromeHeight := windowsChromeHeight
+	if hw.bookmarksToolbar {
+		chromeHeight = windowsBookmarksChromeHeight
+	}
+	applyWindowsDisplayGeometry(config, hw.display, hw.scale, chromeHeight)
 	config["showcursor"] = false
 	config["fonts"] = windowsFontSubset(locale)
-	maps.Copy(config, windowsWebGLByVendor())
+	config["AudioContext:sampleRate"] = hw.audioSampleRate
+	config["AudioContext:maxChannelCount"] = hw.audioMaxChannels
+	maps.Copy(config, hw.webgl)
+	maps.Copy(config, mediaDevicesMap(hw.mediaCounts))
 	applyLocaleTimezone(config, locale, timezone)
 	normalizeCamoufoxConfig(config)
-	return config, nil
+	return config, newAccountProfile(hw.frameRate, hw.bookmarksToolbar, hw.audioSampleRate, hw.audioMaxChannels), nil
 }
 
-// loadAccountCamoufoxConfig 按账户复用非敏感 Camoufox 指纹
+// loadAccountCamoufoxConfig 读取或首次生成账户指纹，按当前版本与区域补齐规范化后按需落盘
 func loadAccountCamoufoxConfig(storageStatePath string, ffVersion int, locale string, timezone string) (map[string]any, error) {
 	locale = normalizeLocale(locale)
 	timezone = strings.TrimSpace(timezone)
@@ -96,12 +113,12 @@ func loadAccountCamoufoxConfig(storageStatePath string, ffVersion int, locale st
 	defer fingerprintMu.Unlock()
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		config, buildErr := buildCamoufoxConfig(ffVersion, locale, timezone)
+		config, profile, buildErr := buildCamoufoxConfigAndProfile(ffVersion, locale, timezone)
 		if buildErr != nil {
 			return nil, buildErr
 		}
 		account := rhythm.New()
-		if writeErr := writeAccountCamoufoxConfig(path, savedFingerprint{FirefoxVersion: ffVersion, Locale: locale, Timezone: timezone, Config: config, Rhythm: &account}); writeErr != nil {
+		if writeErr := writeAccountCamoufoxConfig(path, savedFingerprint{FirefoxVersion: ffVersion, Locale: locale, Timezone: timezone, Config: config, Rhythm: &account, Profile: &profile}); writeErr != nil {
 			return nil, writeErr
 		}
 		return config, nil
@@ -135,7 +152,11 @@ func loadAccountCamoufoxConfig(storageStatePath string, ffVersion int, locale st
 		changed = true
 	}
 	if saved.Locale != locale || saved.Timezone != timezone {
+		localeChanged := saved.Locale != locale
 		applyLocaleTimezone(saved.Config, locale, timezone)
+		if localeChanged {
+			saved.Config["fonts"] = windowsFontSubset(locale)
+		}
 		saved.Locale = locale
 		saved.Timezone = timezone
 		changed = true
@@ -148,6 +169,14 @@ func loadAccountCamoufoxConfig(storageStatePath string, ffVersion int, locale st
 	after, err := json.Marshal(saved.Config)
 	if err != nil {
 		return nil, fmt.Errorf("编码账户 Camoufox 指纹: %w", err)
+	}
+	if saved.Profile == nil {
+		// 已有指纹未记录 Profile 时按无书签栏 85 px 几何生成，补齐时保持 bookmarks_toolbar=false
+		profile := newAccountProfile(inferAccountFrameRate(saved.Config), false, drawAudioSampleRate(), drawAudioMaxChannels(false))
+		saved.Profile = &profile
+		changed = true
+	} else if saved.Profile.fillMissing(saved.Config) {
+		changed = true
 	}
 	if changed || string(before) != string(after) {
 		if err := writeAccountCamoufoxConfig(path, saved); err != nil {
@@ -165,12 +194,96 @@ func normalizeLocale(locale string) string {
 	return locale
 }
 
-func localeValues(locale string) []string {
+// LocaleLanguages 返回与真实 Firefox 一致的区域语言优先级列表，非英语账户按 Mozilla 默认规则追加 en-US 与 en 回退
+func LocaleLanguages(locale string) []string {
+	locale = normalizeLocale(locale)
 	language, _, found := strings.Cut(locale, "-")
-	if !found {
-		return []string{locale}
+	var values []string
+	if found {
+		values = []string{locale, strings.ToLower(language)}
+	} else {
+		values = []string{locale}
 	}
-	return []string{locale, strings.ToLower(language)}
+	if !strings.EqualFold(language, "en") {
+		values = append(values, "en-US", "en")
+	}
+	return values
+}
+
+// AcceptLanguageHeader 按 Firefox 的权重递减规则生成 Accept-Language 请求头
+func AcceptLanguageHeader(locale string) string {
+	values := LocaleLanguages(locale)
+	parts := make([]string, len(values))
+	parts[0] = values[0]
+	for i := 1; i < len(values); i++ {
+		q := max(1, 10-i)
+		parts[i] = fmt.Sprintf("%s;q=0.%d", values[i], q)
+	}
+	return strings.Join(parts, ",")
+}
+
+func localeValues(locale string) []string {
+	return LocaleLanguages(locale)
+}
+
+// packagedUILocale 将区域标签映射到 Camoufox 159 内置的 7 个界面语言包（en-US、de、fr、ja、ko、zh-CN、zh-TW）
+// 防止未打包语种（如 en-GB、en-SG、nl-NL）缺少 chrome://necko/locale/necko.properties 而阻塞 session.new
+// 仅影响界面语言包，navigator.language、Accept-Language 与 Intl 仍按原区域标签输出
+func packagedUILocale(locale string) string {
+	language, region, _ := strings.Cut(strings.TrimSpace(locale), "-")
+	switch strings.ToLower(language) {
+	case "zh":
+		switch strings.ToUpper(region) {
+		case "TW", "HK", "MO":
+			return "zh-TW"
+		default:
+			return "zh-CN"
+		}
+	case "de":
+		return "de"
+	case "fr":
+		return "fr"
+	case "ja":
+		return "ja"
+	case "ko":
+		return "ko"
+	default:
+		return "en-US"
+	}
+}
+
+// prepareAccountLaunchConfig 调整启动期配置副本的非英语回退语言与无头窗口几何，使负偏移最大化坐标与内窗尺寸自洽
+func prepareAccountLaunchConfig(config map[string]any, headless bool) {
+	if language, _ := config["navigator.language"].(string); language != "" {
+		config["locale:all"] = strings.Join(LocaleLanguages(language), ", ")
+	}
+	if !headless {
+		return
+	}
+	availW, hasAW := integer(config, "screen.availWidth")
+	availH, hasAH := integer(config, "screen.availHeight")
+	sx, hasSX := integer(config, "window.screenX")
+	sy, hasSY := integer(config, "window.screenY")
+	ow, hasOW := integer(config, "window.outerWidth")
+	oh, hasOH := integer(config, "window.outerHeight")
+	if (hasSX && sx < 0) || (hasSY && sy < 0) {
+		if hasAW && hasOW && ow > availW {
+			config["window.outerWidth"] = availW
+		}
+		if hasAH && hasOH && oh > availH {
+			config["window.outerHeight"] = availH
+		}
+		if hasSX && sx < 0 {
+			config["window.screenX"] = 0
+		}
+		if hasSY && sy < 0 {
+			config["window.screenY"] = 0
+		}
+	}
+	if hasOW && ow > 0 && hasOH && oh > 0 {
+		delete(config, "window.innerWidth")
+		delete(config, "window.innerHeight")
+	}
 }
 
 func applyLocaleTimezone(config map[string]any, locale string, timezone string) {
@@ -219,7 +332,7 @@ func writeAccountCamoufoxConfig(path string, saved savedFingerprint) error {
 // sessionVariables 是 Firefox 以 root 运行时检查属主的环境变量
 var sessionVariables = []string{"HOME", "XDG_RUNTIME_DIR", "XAUTHORITY"}
 
-// camoufoxEnvironment 将指纹 JSON 分片写入 Camoufox 环境变量
+// camoufoxEnvironment 序列化指纹 JSON 并按 2047 字节 UTF-8 字符边界分片为 CAMOU_CONFIG_1..N 环境变量
 func camoufoxEnvironment(config map[string]any) ([]string, error) {
 	encoded, err := json.Marshal(config)
 	if err != nil {
@@ -257,10 +370,17 @@ func replaceFirefoxVersion(value, version string) string {
 //go:embed windows_profile.json
 var windowsProfileJSON []byte
 
-// windowsProfileData 为解析后的 Windows 字体清单
+// windowsFontPack 为一组常见 Windows 11 或装机软件附加字体及其在桌面用户中的出现比例
+type windowsFontPack struct {
+	Name  string   `json:"name"`
+	Share float64  `json:"share"`
+	Fonts []string `json:"fonts"`
+}
+
 type windowsProfileData struct {
-	Fonts                []string `json:"fonts"`
-	LegacyLocalizedFonts []string `json:"legacy_localized_fonts"`
+	Fonts                []string          `json:"fonts"`
+	LegacyLocalizedFonts []string          `json:"legacy_localized_fonts"`
+	OptionalFontPacks    []windowsFontPack `json:"optional_font_packs"`
 }
 
 var windowsProfile = sync.OnceValue(func() windowsProfileData {
@@ -276,7 +396,6 @@ var windowsProfile = sync.OnceValue(func() windowsProfileData {
 //go:embed windows_webgl.json
 var windowsWebGLJSON []byte
 
-// windowsWebGLProfile 为一组 Windows 显卡的 WebGL 配置及其出现权重
 type windowsWebGLProfile struct {
 	Weight float64        `json:"weight"`
 	Config map[string]any `json:"config"`
@@ -295,7 +414,7 @@ var windowsWebGLProfiles = sync.OnceValue(func() []windowsWebGLProfile {
 //go:embed windows_fonts.json
 var windowsFontsJSON []byte
 
-// windowsFontTable 为 Linux 上按 Windows 解析字体所需的偏好、字体族名分组与替换表
+// windowsFontTable 为非 Windows 宿主机按 Windows 规则解析字体所需的偏好、族名分组与替换表
 type windowsFontTable struct {
 	Prefs       map[string]any    `json:"prefs"`
 	Families    [][]string        `json:"families"`
@@ -353,11 +472,11 @@ var windowsEssentialFonts = []string{
 // windowsMarkerFonts 为识别 Windows 系统的标记字体
 var windowsMarkerFonts = []string{"Segoe UI", "Tahoma", "Cambria Math", "Nirmala UI"}
 
-// windowsFontSubset 返回完整的 Windows 预装基础字体与该语言的 Windows 补充字体，不再随机删减系统自带字体；Windows 宿主机按实装字体过滤
+// windowsFontSubset 返回完整的 Windows 预装基础字体、该语言的 Windows 补充字体与按桌面占比随机组合的可选字体包；Windows 宿主机按实装字体过滤
 func windowsFontSubset(locale string) []string {
 	profile := windowsProfile()
-	result := make([]string, 0, len(profile.Fonts)+len(windowsMarkerFonts)+16)
-	seen := make(map[string]bool, len(profile.Fonts)+32)
+	result := make([]string, 0, len(profile.Fonts)+len(windowsMarkerFonts)+32)
+	seen := make(map[string]bool, len(profile.Fonts)+48)
 	appendUnique := func(list []string) {
 		for _, font := range list {
 			if !seen[font] {
@@ -369,7 +488,46 @@ func windowsFontSubset(locale string) []string {
 	appendUnique(profile.Fonts)
 	appendUnique(windowsMarkerFonts)
 	appendUnique(localeFonts(locale))
+	for _, pack := range profile.OptionalFontPacks {
+		if optionalPackAvailable(pack.Fonts) && rand.Float64() < pack.Share {
+			appendUnique(pack.Fonts)
+		}
+	}
 	return filterWindowsHostFonts(result)
+}
+
+// optionalPackAvailable 检查可选字体包至少半数已在宿主机（Windows）或随包字体（非 Windows）中可用
+// 避免单款巧合字体泄漏宿主环境或声明发行包未携带的空字体名
+func optionalPackAvailable(fonts []string) bool {
+	if len(fonts) == 0 {
+		return false
+	}
+	need := (len(fonts) + 1) / 2
+	hits := 0
+	if runtime.GOOS == "windows" {
+		installed := installedWindowsFonts()
+		if len(installed) == 0 {
+			return true
+		}
+		for _, font := range fonts {
+			if installed[strings.ToLower(font)] {
+				hits++
+			}
+		}
+		return hits >= need
+	}
+	bundled := map[string]bool{}
+	for _, family := range windowsFontData().Families {
+		for _, name := range family {
+			bundled[strings.ToLower(name)] = true
+		}
+	}
+	for _, font := range fonts {
+		if bundled[strings.ToLower(font)] {
+			hits++
+		}
+	}
+	return hits >= need
 }
 
 // withWindowsEssentialFonts 补全缺失的 Windows 基础预装字体与标记字体，并在 Windows 宿主机按实装字体过滤，避免裁剪发行包声明宿主机不存在的字体
@@ -556,7 +714,6 @@ func collectSfntFamilies(file *os.File, offset int64, out map[string]bool) bool 
 	return false
 }
 
-// fontList 读取配置中的字体名列表
 func fontList(value any) []string {
 	var fonts []string
 	switch items := value.(type) {
@@ -571,7 +728,16 @@ func fontList(value any) []string {
 	return fonts
 }
 
-// windowsFonts 判断字体列表是否全部来自官方 Windows 字体清单、该语言的 Windows 补充字体或旧版指纹中已保存的 Windows 本地化字体名
+func isOptionalWindowsFont(profile windowsProfileData, font string) bool {
+	for _, pack := range profile.OptionalFontPacks {
+		if slices.Contains(pack.Fonts, font) {
+			return true
+		}
+	}
+	return false
+}
+
+// windowsFonts 校验字体列表是否全部属于基础清单、可选字体包、区域补充字体或已保存的 Windows 本地化字体名
 func windowsFonts(value any, locale string) bool {
 	fonts := fontList(value)
 	if len(fonts) == 0 {
@@ -579,7 +745,7 @@ func windowsFonts(value any, locale string) bool {
 	}
 	profile := windowsProfile()
 	for _, font := range fonts {
-		if !slices.Contains(profile.Fonts, font) && !slices.Contains(localeFonts(locale), font) && !slices.Contains(profile.LegacyLocalizedFonts, font) {
+		if !slices.Contains(profile.Fonts, font) && !slices.Contains(localeFonts(locale), font) && !slices.Contains(profile.LegacyLocalizedFonts, font) && !isOptionalWindowsFont(profile, font) {
 			return false
 		}
 	}
@@ -621,19 +787,38 @@ func voiceLanguages(list windowsVoiceList) []string {
 	return languages
 }
 
-// windowsVoices 按出现次数从含账户语言语音的真实 Windows Firefox 语音清单中抽取一份：先找同一语言标签，再找同一语言，都没有时取只有英文语音的清单；Firefox 158 不标默认语音
+// windowsVoices 按权重抽取匹配账户语言的真实 Windows Firefox 语音清单（isDefault 恒为 false）
+// 英语账户仅抽纯英语清单；非英语账户优先匹配仅含本语种（及可选英语）的清单，无匹配时回退纯英语清单
 func windowsVoices(locale string) []map[string]any {
 	tag := strings.ToLower(locale)
 	prefix, _, _ := strings.Cut(tag, "-")
 	english := func(language string) bool { return strings.HasPrefix(language, "en-") }
-	matches := []func([]string) bool{
-		func(languages []string) bool { return slices.Contains(languages, tag) },
-		func(languages []string) bool {
-			return slices.ContainsFunc(languages, func(language string) bool { return strings.HasPrefix(language, prefix+"-") })
-		},
-		func(languages []string) bool {
-			return !slices.ContainsFunc(languages, func(language string) bool { return !english(language) })
-		},
+	pureEnglish := func(languages []string) bool {
+		return !slices.ContainsFunc(languages, func(language string) bool { return !english(language) })
+	}
+	cleanForLocale := func(languages []string) bool {
+		return !slices.ContainsFunc(languages, func(language string) bool {
+			return language != tag && !strings.HasPrefix(language, prefix+"-") && !english(language)
+		})
+	}
+	var matches []func([]string) bool
+	if prefix == "en" {
+		matches = []func([]string) bool{
+			func(languages []string) bool { return pureEnglish(languages) && slices.Contains(languages, tag) },
+			pureEnglish,
+		}
+	} else {
+		matches = []func([]string) bool{
+			func(languages []string) bool { return slices.Contains(languages, tag) && cleanForLocale(languages) },
+			func(languages []string) bool { return slices.Contains(languages, tag) },
+			func(languages []string) bool {
+				return slices.ContainsFunc(languages, func(language string) bool { return strings.HasPrefix(language, prefix+"-") }) && cleanForLocale(languages)
+			},
+			func(languages []string) bool {
+				return slices.ContainsFunc(languages, func(language string) bool { return strings.HasPrefix(language, prefix+"-") })
+			},
+			pureEnglish,
+		}
 	}
 	var lists []weighted[windowsVoiceList]
 	for _, match := range matches {
@@ -685,7 +870,9 @@ func truthy(value any) bool {
 	}
 }
 
-// normalizeCamoufoxConfig 按官方启动器修正指纹中的空值、隐私信号、窗口几何、字体、WebGL 与媒体设备，删除 Camoufox 已移除的配置项；指纹为没有触屏、窗口在主屏上的 Windows 桌面，可用区域取 Firefox 158 指纹保护报告的值，字体含 Windows 必有字体
+// normalizeCamoufoxConfig 规范化 Windows 桌面指纹并移除已废弃的 Camoufox 配置键
+// 统一修正空值、隐私信号、字体子集、触屏点数（仅允许 5 或 10）、WebGL 硬件渲染与必有扩展、媒体设备与语音
+// 可用区域按 Firefox 159 指纹保护口径计算，并将窗口尺寸与位置钳位到主屏工作区
 func normalizeCamoufoxConfig(config map[string]any) {
 	for key, value := range config {
 		derived := strings.HasPrefix(key, "navigator.") || strings.HasPrefix(key, "screen.") ||
@@ -709,7 +896,9 @@ func normalizeCamoufoxConfig(config map[string]any) {
 		config["fonts"] = windowsFontSubset(language)
 	}
 	config["fonts"] = withWindowsEssentialFonts(fontList(config["fonts"]))
-	delete(config, "navigator.maxTouchPoints")
+	if touch, ok := integer(config, "navigator.maxTouchPoints"); ok && touch != 5 && touch != 10 {
+		delete(config, "navigator.maxTouchPoints")
+	}
 	delete(config, "screen.availLeft")
 	delete(config, "screen.availTop")
 	renderer, hasRenderer := config["webGl:renderer"].(string)
@@ -746,7 +935,6 @@ func normalizeCamoufoxConfig(config map[string]any) {
 	clampWindowPosition(config)
 }
 
-// hasLocaleVoiceCatalog 判断 windowsVoiceLists 中是否存在匹配 locale 语种的真实 Windows SAPI 语音清单
 func hasLocaleVoiceCatalog(locale string) bool {
 	tag := strings.ToLower(strings.TrimSpace(locale))
 	if tag == "" {
@@ -762,7 +950,7 @@ func hasLocaleVoiceCatalog(locale string) bool {
 	return false
 }
 
-// normalizeVoices 迁移旧版 53 语音全集、与账户语种失配的语音（如 ja-JP 仅有英文语音）以及非真实的 isDefault=true，保持合法现存语音不变
+// normalizeVoices 在语音为空、超过 25 项或与账户语种失配时重抽，并将所有条目的 isDefault 归一为 false
 func normalizeVoices(config map[string]any, locale string) {
 	raw, ok := config["voices"]
 	if !ok || raw == nil {
@@ -783,6 +971,7 @@ func normalizeVoices(config map[string]any, locale string) {
 		return
 	}
 	if len(items) == 0 {
+		config["voices"] = windowsVoices(normalizeLocale(locale))
 		return
 	}
 	needRedraw := len(items) > 25
@@ -829,7 +1018,7 @@ func inferDisplayScale(width, height int) float64 {
 	return 1
 }
 
-// normalizeLegacyDisplay 为缺失 devicePixelRatio 或内窗尺寸的旧账户一次性补齐与真实 Windows Firefox 一致的窗口几何，保留原有屏幕尺寸
+// normalizeLegacyDisplay 为缺失 devicePixelRatio 或内窗尺寸的已保存指纹补齐窗口几何，保留原有屏幕分辨率
 func normalizeLegacyDisplay(config map[string]any) {
 	width, _ := integer(config, "screen.width")
 	height, _ := integer(config, "screen.height")
@@ -901,13 +1090,12 @@ func ensureWebGLExtensions(config map[string]any, key string, required []string)
 	config[key] = updated
 }
 
-// integer 读取配置中的整数值
 func integer(config map[string]any, key string) (int, bool) {
 	value, ok := number(config[key])
 	return int(value), ok
 }
 
-// reportAvailArea 按 Firefox 158 在 Windows 上的指纹保护写入可用区域：宽为屏幕宽，高为屏幕高减 firefoxTaskbar
+// reportAvailArea 按 Firefox 159 在 Windows 上的指纹保护写入可用区域：宽为屏幕宽，高为屏幕高减 firefoxTaskbar
 func reportAvailArea(config map[string]any) {
 	width, _ := integer(config, "screen.width")
 	height, _ := integer(config, "screen.height")
@@ -930,7 +1118,8 @@ func windowBorder(config map[string]any) int {
 // windowsTaskbarMin 是 Windows 任务栏以 DIP 计的最小高度（Windows 10）
 const windowsTaskbarMin = 40
 
-// clampWindowDimensions 保证两个方向上 inner 不大于 outer、outer 不大于 Windows 工作区加两侧边框：工作区宽为屏幕宽，高最多为屏幕高减 windowsTaskbarMin
+// clampWindowDimensions 约束两个方向上 inner <= outer，且 outer 不超过 Windows 工作区加两侧边框
+// 工作区宽为屏幕宽，高最多为屏幕高减 windowsTaskbarMin
 func clampWindowDimensions(config map[string]any) {
 	border := windowBorder(config)
 	for _, axis := range []string{"Width", "Height"} {

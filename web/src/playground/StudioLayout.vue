@@ -1,6 +1,8 @@
 <script lang="ts">
-// 标题字体在布局块求值时开始载入，不等首次排版用到字体时才发起
-void document.fonts.load('1em "Inter Tight Variable"').catch(() => [])
+import { warmStudioFonts } from '@/warmup'
+
+// 标题与等宽字体在布局块求值时开始载入，不等首次排版用到字体时才发起
+warmStudioFonts()
 </script>
 
 <script setup lang="ts">
@@ -11,9 +13,12 @@ import '@/hljs.css'
 import '@/playground/styles/base.css'
 import {
   computed,
+  defineAsyncComponent,
   nextTick,
   onActivated,
   onDeactivated,
+  onMounted,
+  onUnmounted,
   provide,
   ref,
   shallowReactive,
@@ -24,27 +29,34 @@ import { RouterView, routeLocationKey, useRoute } from 'vue-router'
 import { useNoticeClamp } from '@/clamp'
 import { useConsole } from '@/console'
 import { useI18n } from '@/i18n'
+import { schedulePrefetchQueue } from '@/warmup'
 import AutoDismissRow from '@/components/AutoDismissRow.vue'
 import PageBoundary from '@/components/PageBoundary.vue'
 import UiDisclosure from '@/components/UiDisclosure.vue'
 import UiIcon from '@/playground/ui/UiIcon.vue'
-import CommandPalette, { type PaletteMode } from '@/playground/shell/CommandPalette.vue'
+import type { PaletteMode } from '@/playground/shell/CommandPalette.vue'
 import LeftNav from '@/playground/shell/LeftNav.vue'
 import AgentModelPanel from '@/playground/AgentModelPanel.vue'
 import ModelSelector from '@/playground/ModelSelector.vue'
 import { useMediaQuery } from '@/playground/media-query'
+import {
+  commandPaletteLoader,
+  jsonEditorDialogLoader,
+  libraryPageLoader,
+  periodicTableLoader,
+} from '@/playground/preload'
 import { editable } from '@/playground/shortcuts'
 import { useTabTitle } from '@/playground/tab-title'
+
+const CommandPalette = defineAsyncComponent(commandPaletteLoader.load)
 
 defineProps<{ adminUsername: string }>()
 const emit = defineEmits<{ logout: [] }>()
 const { t, logText } = useI18n()
 const { notice, closeNotice } = useConsole()
 
-// noticeText 是按界面语言显示的提示正文，服务文案翻译表到达后随之更新
 const noticeText = computed(() => logText(notice.message))
 const noticeBody = useTemplateRef<HTMLElement>('noticeBody')
-// noticeOpen、noticeClamped、noticeClipped 管理提示正文的展开收起与三行超行判定
 const {
   open: noticeOpen,
   clamped: noticeClamped,
@@ -71,17 +83,17 @@ watch(narrow, (value) => {
   expanded.value = !value
 })
 
-// closeDrawer 在窄屏导航跳转后收起抽屉
 function closeDrawer(): void {
   if (narrow.value) expanded.value = false
 }
 
 const paletteOpen = ref(false)
+const paletteShown = ref(false)
 const paletteMode = ref<PaletteMode>('root')
 
-// openPalette 收起窄屏抽屉并打开命令面板
 function openPalette(mode: PaletteMode): void {
   closeDrawer()
+  paletteShown.value = true
   paletteMode.value = mode
   paletteOpen.value = true
 }
@@ -93,6 +105,24 @@ function onKeydown(event: KeyboardEvent): void {
   event.preventDefault()
   openPalette(event.shiftKey ? 'shortcuts' : 'root')
 }
+
+let cancelStudioPrefetch: (() => void) | undefined
+
+onMounted(() => {
+  cancelStudioPrefetch = schedulePrefetchQueue(
+    [
+      periodicTableLoader.prefetch,
+      jsonEditorDialogLoader.prefetch,
+      libraryPageLoader.prefetch,
+      commandPaletteLoader.prefetch,
+    ],
+    { initialDelay: 1100, stepDelay: 120 },
+  )
+})
+
+onUnmounted(() => {
+  cancelStudioPrefetch?.()
+})
 
 onActivated(() => {
   document.documentElement.classList.add('studio')
@@ -148,7 +178,7 @@ onDeactivated(() => {
       </PageBoundary>
     </main>
 
-    <CommandPalette v-model:open="paletteOpen" v-model:mode="paletteMode" />
+    <CommandPalette v-if="paletteShown" v-model:open="paletteOpen" v-model:mode="paletteMode" />
     <ModelSelector />
     <AgentModelPanel />
 

@@ -2,7 +2,6 @@
 // ChatSession 与 ComparePane 是独立分块中的对话区与对比窗格，分块载入前为空，各页面实例共用
 const ChatSession = shallowRef<(typeof import('./ChatSession.vue'))['default']>()
 const ComparePane = shallowRef<(typeof import('./ComparePane.vue'))['default']>()
-// loadPanes 载入对话区与对比窗格的分块
 function loadPanes(): void {
   void import('./ChatSession.vue').then((module) => (ChatSession.value = module.default))
   void import('./ComparePane.vue').then((module) => (ComparePane.value = module.default))
@@ -14,6 +13,7 @@ import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '@/console'
 import { useI18n } from '@/i18n'
+import { scheduleIdle } from '@/warmup'
 import PlaygroundToolbar from './PlaygroundToolbar.vue'
 import PromptBox from './PromptBox.vue'
 import RunSettings from './RunSettings.vue'
@@ -29,7 +29,6 @@ import type { SavedPrompt } from '@/types'
 defineOptions({ name: 'PlaygroundPage' })
 
 const props = defineProps<{ prompt?: SavedPrompt<PromptData> | undefined }>()
-// emit 的 retry 请求重新打开读取失败的已保存会话
 const emit = defineEmits<{ retry: [] }>()
 
 const route = useRoute()
@@ -48,13 +47,15 @@ watch(
   },
   { immediate: true },
 )
+let panesTimer = 0
+let cancelPanesIdle: (() => void) | undefined
 onMounted(() => {
-  if ('requestIdleCallback' in window) requestIdleCallback(loadPanes)
-  else setTimeout(loadPanes)
+  panesTimer = window.setTimeout(() => {
+    cancelPanesIdle = scheduleIdle(loadPanes, 1500)
+  }, 1500)
 })
 
 const promptBox = ref<InstanceType<typeof PromptBox>>()
-// narrow 与 settingsOpen 是运行设置面板的状态，/ 聚焦输入框，Shift+R 切换原始模式
 const { narrow, settingsOpen } = useRunSettingsPanel(
   () => {
     promptBox.value!.focus()
@@ -68,7 +69,6 @@ const { narrow, settingsOpen } = useRunSettingsPanel(
   },
 )
 
-// useStarter 用空态示例填写输入框并聚焦
 function useStarter(item: ZeroStarter): void {
   promptBox.value!.focus()
   void playground.applyStarter(item)
@@ -139,7 +139,11 @@ onDeactivated(() => {
   active = false
   flush()
 })
-onBeforeUnmount(flush)
+onBeforeUnmount(() => {
+  window.clearTimeout(panesTimer)
+  cancelPanesIdle?.()
+  flush()
+})
 
 // newChat 与官网一致打开保留当前系统指令的新对话
 function newChat(): void {

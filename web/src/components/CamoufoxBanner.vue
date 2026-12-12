@@ -9,7 +9,6 @@ const props = defineProps<{ camoufox: PreparationStatus }>()
 const emit = defineEmits<{ retry: [] }>()
 const { t, logText } = useI18n()
 const { percent, sizeText } = useDownloadProgress(() => props.camoufox)
-// label 是下载或解压阶段的文字
 const label = computed(() =>
   t(props.camoufox.download ? 'camoufox.downloading' : 'camoufox.preparing'),
 )
@@ -23,9 +22,14 @@ const label = computed(() =>
       role="status"
       class="pointer-events-auto w-full rounded border border-blue-500/50 bg-panel px-4 py-3 text-sm text-blue-200 shadow-xl sm:w-96"
     >
-      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <span>{{ label }}</span>
-        <span v-if="sizeText" class="font-mono text-xs text-blue-300 tabular-nums">
+      <div class="flex h-5 items-center justify-between gap-x-4">
+        <span v-tooltip.overflow="label" class="min-w-0 truncate whitespace-nowrap">{{
+          label
+        }}</span>
+        <span
+          v-if="sizeText"
+          class="shrink-0 font-mono text-xs whitespace-nowrap text-blue-300 tabular-nums"
+        >
           {{ sizeText }}<template v-if="percent !== null"> · {{ percent }}%</template>
         </span>
       </div>
