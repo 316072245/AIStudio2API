@@ -10,8 +10,9 @@ interface ModelQuotaRule {
   model: string
   maxRequests: number
   maxTokens: number
-  available: boolean
-  note?: string
+  ultraOnly?: boolean
+  ultraMaxRequests?: number
+  ultraMaxTokens?: number
 }
 
 interface AccountModelUsage {
@@ -23,21 +24,22 @@ interface AccountModelUsage {
 }
 
 const MODEL_QUOTAS: ModelQuotaRule[] = [
-  { model: 'gemini-4-argon', maxRequests: 50, maxTokens: 15_000_000, available: true },
-  { model: 'gemini-4-neon', maxRequests: 50, maxTokens: 15_000_000, available: true },
-  { model: 'gemini-4-hydrogen', maxRequests: 100, maxTokens: 25_000_000, available: true },
-  { model: 'gemini-3.1-pro-preview', maxRequests: 50, maxTokens: 13_000_000, available: true },
-  { model: 'gemini-3.8-flash', maxRequests: 100, maxTokens: 25_000_000, available: true },
-  { model: 'gemini-3.6-flash', maxRequests: 100, maxTokens: 25_000_000, available: true },
-  { model: 'gemini-3-flash-preview', maxRequests: 100, maxTokens: 11_000_000, available: true },
-  { model: 'gemini-3.5-flash-lite', maxRequests: 100, maxTokens: 25_000_000, available: true },
-  { model: 'gemini-3.1-flash-lite', maxRequests: 100, maxTokens: 11_000_000, available: true },
+  { model: 'gemini-4-argon', maxRequests: 50, maxTokens: 15_000_000 },
+  { model: 'gemini-4-neon', maxRequests: 50, maxTokens: 15_000_000 },
+  { model: 'gemini-4-hydrogen', maxRequests: 100, maxTokens: 25_000_000 },
+  { model: 'gemini-3.1-pro-preview', maxRequests: 50, maxTokens: 13_000_000 },
+  { model: 'gemini-3.8-flash', maxRequests: 100, maxTokens: 25_000_000 },
+  { model: 'gemini-3.6-flash', maxRequests: 100, maxTokens: 25_000_000 },
+  { model: 'gemini-3-flash-preview', maxRequests: 100, maxTokens: 11_000_000 },
+  { model: 'gemini-3.5-flash-lite', maxRequests: 100, maxTokens: 25_000_000 },
+  { model: 'gemini-3.1-flash-lite', maxRequests: 100, maxTokens: 11_000_000 },
   {
     model: 'gemini-4-carbon',
     maxRequests: 0,
     maxTokens: 0,
-    available: false,
-    note: '不可用 (仅限 Ultra)',
+    ultraOnly: true,
+    ultraMaxRequests: 150,
+    ultraMaxTokens: 20_000_000,
   },
 ]
 
@@ -49,6 +51,15 @@ function normalizeModelId(raw: string): string {
   const stripped = raw.replace(/^(?:pg|build|assistant)-/, '')
   if (QUOTA_MODEL_SET.has(stripped)) return stripped
   return raw
+}
+
+// 判断账号是否为 Ultra（通过权益等级或可用模型列表识别）
+function isUltraAccount(acc: Account): boolean {
+  return (
+    acc.benefit_tier.toLowerCase().includes('ultra') ||
+    acc.callable_models.includes('gemini-4-carbon') ||
+    acc.models.includes('gemini-4-carbon')
+  )
 }
 
 const props = defineProps<{
@@ -83,7 +94,11 @@ async function loadPairs(): Promise<void> {
   }
 }
 
-watch(() => props.report, () => void loadPairs(), { immediate: true })
+watch(
+  () => props.report,
+  () => void loadPairs(),
+  { immediate: true },
+)
 
 watch(
   () => props.accounts,
@@ -95,9 +110,17 @@ watch(
   },
 )
 
-const usableAccountsCount = computed(() => {
-  return Math.max(1, props.accounts.filter(usableAccount).length)
+const accountMap = computed(() => {
+  const map = new Map<string, Account>()
+  for (const acc of props.accounts) {
+    map.set(acc.id, acc)
+  }
+  return map
 })
+
+const usableAccounts = computed(() => props.accounts.filter(usableAccount))
+const usableAccountsCount = computed(() => Math.max(1, usableAccounts.value.length))
+const usableUltraCount = computed(() => usableAccounts.value.filter(isUltraAccount).length)
 
 const multiplier = computed(() => {
   return selectedAccount.value === 'all' && scaleByPool.value ? usableAccountsCount.value : 1
@@ -127,7 +150,8 @@ const accountTotals = computed(() => {
 // 顶部账号切换列表：可用账号优先，其次按请求次数降序
 const accountTabs = computed(() => {
   const seen = new Set<string>()
-  const list: { id: string; label: string; usable: boolean; requests: number }[] = []
+  const list: { id: string; label: string; usable: boolean; ultra: boolean; requests: number }[] =
+    []
   for (const acc of props.accounts) {
     seen.add(acc.id)
     const totals = accountTotals.value.get(acc.id)
@@ -135,6 +159,7 @@ const accountTabs = computed(() => {
       id: acc.id,
       label: acc.label || acc.id,
       usable: usableAccount(acc),
+      ultra: isUltraAccount(acc),
       requests: totals?.requests ?? 0,
     })
   }
@@ -144,6 +169,7 @@ const accountTabs = computed(() => {
       id: accountId,
       label: accountId,
       usable: false,
+      ultra: false,
       requests: totals.requests,
     })
   }
@@ -205,8 +231,12 @@ const modelUsageMap = computed(() => {
   return map
 })
 
-const items = computed(() =>
-  MODEL_QUOTAS.map((rule) => {
+const items = computed(() => {
+  const selectedAcc =
+    selectedAccount.value === 'all' ? undefined : accountMap.value.get(selectedAccount.value)
+  const selectedIsUltra = selectedAcc ? isUltraAccount(selectedAcc) : false
+
+  return MODEL_QUOTAS.map((rule) => {
     const entry = modelUsageMap.value.get(rule.model)
     let usedRequests = 0
     let usedTokens = 0
@@ -222,16 +252,40 @@ const items = computed(() =>
       }
     }
 
-    const maxRequests = rule.maxRequests * multiplier.value
-    const maxTokens = rule.maxTokens * multiplier.value
+    let available = true
+    let maxRequests = 0
+    let maxTokens = 0
+
+    if (rule.ultraOnly) {
+      if (selectedAccount.value === 'all') {
+        available = usableUltraCount.value > 0 || usedRequests > 0
+        const ultraMultiplier = scaleByPool.value ? Math.max(1, usableUltraCount.value) : 1
+        maxRequests = available ? (rule.ultraMaxRequests ?? 150) * ultraMultiplier : 0
+        maxTokens = available ? (rule.ultraMaxTokens ?? 20_000_000) * ultraMultiplier : 0
+      } else {
+        available = selectedIsUltra || usedRequests > 0
+        maxRequests = available ? (rule.ultraMaxRequests ?? 150) : 0
+        maxTokens = available ? (rule.ultraMaxTokens ?? 20_000_000) : 0
+      }
+    } else {
+      const baseReq =
+        selectedIsUltra && rule.ultraMaxRequests !== undefined
+          ? rule.ultraMaxRequests
+          : rule.maxRequests
+      const baseTok =
+        selectedIsUltra && rule.ultraMaxTokens !== undefined ? rule.ultraMaxTokens : rule.maxTokens
+      maxRequests = baseReq * multiplier.value
+      maxTokens = baseTok * multiplier.value
+    }
+
     const reqPct =
-      rule.available && maxRequests > 0 ? Math.min(100, (usedRequests / maxRequests) * 100) : 0
-    const tokPct =
-      rule.available && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : 0
+      available && maxRequests > 0 ? Math.min(100, (usedRequests / maxRequests) * 100) : 0
+    const tokPct = available && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : 0
     const maxPct = Math.max(reqPct, tokPct)
 
     const accountBreakdown: AccountModelUsage[] = []
     if (entry && selectedAccount.value === 'all') {
+      const singleAccLimit = rule.ultraOnly ? (rule.ultraMaxRequests ?? 150) : rule.maxRequests
       for (const [accountId, stats] of entry.byAccount.entries()) {
         if (stats.requests <= 0 && stats.tokens <= 0) continue
         accountBreakdown.push({
@@ -240,8 +294,8 @@ const items = computed(() =>
           requests: stats.requests,
           tokens: stats.tokens,
           reqPct:
-            rule.available && rule.maxRequests > 0
-              ? Math.min(100, (stats.requests / rule.maxRequests) * 100)
+            available && singleAccLimit > 0
+              ? Math.min(100, (stats.requests / singleAccLimit) * 100)
               : 0,
         })
       }
@@ -250,6 +304,7 @@ const items = computed(() =>
 
     return {
       ...rule,
+      available,
       usedRequests,
       usedTokens,
       maxRequests,
@@ -259,8 +314,8 @@ const items = computed(() =>
       maxPct,
       accountBreakdown,
     }
-  }),
-)
+  })
+})
 
 const visibleItems = computed(() => {
   if (filterMode.value === 'used') return items.value.filter((item) => item.usedRequests > 0)
@@ -307,7 +362,7 @@ function formatPct(pct: number): string {
 
 function statusInfo(item: (typeof items.value)[number]): { text: string; tone: string } {
   if (!item.available) {
-    return { text: item.note ?? '不可用', tone: 'bg-red-500/15 text-red-400' }
+    return { text: '不可用 (仅限 Ultra)', tone: 'bg-red-500/15 text-red-400' }
   }
   if (item.maxPct >= 100) {
     return { text: '已用尽', tone: 'bg-red-500/15 text-red-400' }
@@ -428,7 +483,7 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
         type="button"
         role="tab"
         :aria-selected="selectedAccount === acc.id"
-        class="inline-flex max-w-52 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors"
+        class="inline-flex max-w-60 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors"
         :class="accountTabClass(selectedAccount === acc.id)"
         @click="selectedAccount = acc.id"
       >
@@ -437,6 +492,12 @@ function statusInfo(item: (typeof items.value)[number]): { text: string; tone: s
           :class="acc.usable ? 'bg-green-500' : 'bg-gray-500'"
         ></span>
         <span v-tooltip.overflow="acc.label" class="min-w-0 truncate">{{ acc.label }}</span>
+        <span
+          v-if="acc.ultra"
+          class="shrink-0 rounded bg-purple-500/20 px-1 py-0.5 text-[10px] font-medium text-purple-300"
+        >
+          Ultra
+        </span>
         <span
           class="shrink-0 rounded px-1.5 py-0.5 text-[11px] tabular-nums"
           :class="accountBadgeClass(acc.requests)"
