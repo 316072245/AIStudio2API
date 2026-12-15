@@ -554,9 +554,10 @@ const statusOptions = computed(() =>
               :tone="kpi.tone"
             />
           </div>
-          <ModelQuotaStats
+         <ModelQuotaStats
             :report="report"
             :accounts="accounts"
+            :models="models"
             :base-query="baseQuery"
             :quota-day="state.range === 'quotaDay'"
             @filter="addFilter('model', $event)"
