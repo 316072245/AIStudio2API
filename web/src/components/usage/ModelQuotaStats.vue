@@ -253,8 +253,8 @@ const items = computed(() => {
     }
 
     let available = true
-    let maxRequests = 0
-    let maxTokens = 0
+    let maxRequests: number
+    let maxTokens: number
 
     if (rule.ultraOnly) {
       if (selectedAccount.value === 'all') {
